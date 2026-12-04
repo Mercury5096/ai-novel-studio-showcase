@@ -1,0 +1,1 @@
+export function DriveExport(_props:Record<string,unknown>){return <fieldset className="drive-export"><legend>雲端匯出展示</legend><p>公開展示版未連接 Google Drive，也不收集 Google 設定。可使用下方「下載 Markdown」試用匯出。</p><button type="button" className="secondary" disabled>Google Drive · 展示版不連線</button></fieldset>;}
