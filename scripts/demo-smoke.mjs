@@ -29,5 +29,5 @@ const state=JSON.parse(storage.get('novel-showcase-v1'));assert.equal(state.book
 const before=storage.get('novel-showcase-v1');const savedSetter=localStorage.setItem;localStorage.setItem=()=>{throw Error('quota');};
 assert.throws(()=>call(base+'/manuscript','PUT',{revision:4,content:'不可假裝已儲存'}),/尚未儲存/);localStorage.setItem=savedSetter;
 assert.equal(storage.get('novel-showcase-v1'),before);
-const html=readFileSync(new URL('../dist/index.html',import.meta.url),'utf8');assert.ok(html.includes("connect-src 'none'"));assert.ok(!html.includes('src="/assets/'));
+const html=readFileSync(new URL('../dist/index.html',import.meta.url),'utf8');assert.ok(html.includes("connect-src 'self' https://generativelanguage.googleapis.com"));assert.ok(!html.includes('src="/assets/'));
 console.log('PASS: fictional seed, browser persistence, stale revisions, snapshots/restore, candidate adoption/no duplicates, Markdown validation/export, Drive disabled, quota failure, CSP and project-relative assets. No network calls.');

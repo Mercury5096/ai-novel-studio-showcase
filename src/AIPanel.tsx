@@ -5,11 +5,13 @@ import { useEffect,useRef,useState } from 'react';
 import { operationLabels,isDiscussion } from '../server/ai-types.ts';
 import type { AIConfig,AIInput,AIModel,AIRequest,Candidate,EditorSelection,Operation } from '../server/ai-types.ts';
 import { api } from './api.ts';
+import { clearStoredApiKey, getStoredApiKey, setStoredApiKey } from './byok-gemini.ts';
 import { MarkdownPreview,Modal } from './components.tsx';
 type Prepared={revision:number;from:number;to:number;chapterAt?:number};
 export function AIPanel({projectId,selection,currentRevision,bibleRevision,dirty,prepare,accept,locate,manuscript}:{projectId:string;selection:EditorSelection;currentRevision:number;bibleRevision:number;dirty:boolean;prepare:(operation:Operation,mode:ContinuationMode,chapterAt?:number)=>Promise<Prepared>;accept:(candidateId:string,text:string,request:AIRequest,candidateRevision:number)=>Promise<void>;locate:(request:AIRequest)=>Promise<void>;manuscript:string}){
   const base=`/api/projects/${projectId}/ai`;
   const [config,setConfig]=useState<AIConfig|null>(null);const [models,setModels]=useState<AIModel[]>([]);const [model,setModel]=useState('');
+  const [apiKeyInput,setApiKeyInput]=useState(()=>getStoredApiKey());const [hasByokKey,setHasByokKey]=useState(()=>!!getStoredApiKey());
   const [prompt,setPrompt]=useState(()=>{try{return sessionStorage.getItem(`ai-prompt-${projectId}`)??'';}catch{return '';}});const [operation,setOperation]=useState<Operation>('continue');const [insertionMode,setInsertionMode]=useState<ContinuationMode>('current');const [chapterTitle,setChapterTitle]=useState('');
   const [chapterAt,setChapterAt]=useState('');const targets=chapterTargets(manuscript);
   const [temperature,setTemperature]=useState(1);const [maxOutputTokens,setMaxOutputTokens]=useState(()=>{try{const saved=Number(localStorage.getItem('ai-output-token-limit-v2'));return Number.isSafeInteger(saved)&&saved>=128&&saved<=8192?saved:8192;}catch{return 8192;}});
@@ -37,7 +39,26 @@ export function AIPanel({projectId,selection,currentRevision,bibleRevision,dirty
     const poll=async()=>{try{const {request}=await api<{request:AIRequest}>(`${base}/requests/${active}`);if(stopped)return;setRequests(prev=>[request,...prev.filter(r=>r.id!==request.id)]);if(request.status!=='running'){try{localStorage.removeItem(`ai-flight-${projectId}`);}catch{}setActive(null);if(request.status==='completed')selectCurrent(request.id);return;}}catch(e){if(!stopped)setError((e as Error).message);}if(!stopped)timer=setTimeout(()=>void poll(),600);};
     void poll();return()=>{stopped=true;clearTimeout(timer);};
   },[active,base]);
-  async function loadModels(){setBusy(true);setError('');try{const result=await api<{models:AIModel[]}>('/api/ai/models','POST',{});setModels(result.models);if(config?.defaultModel&&result.models.some(m=>m.id===config.defaultModel))setModel(config.defaultModel);if(!result.models.length)setError('API 未提供可用的文字生成模型。');}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+  async function loadModels(){setBusy(true);setError('');try{const result=await api<{models:AIModel[]}>('/api/ai/models','POST',{});setModels(result.models);if(config?.defaultModel&&result.models.some(m=>m.id===config.defaultModel))setModel(config.defaultModel);else if(result.models.length)setModel(result.models[0].id);if(!result.models.length)setError('API 未提供可用的文字生成模型。');}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+  async function applyByokKey(){
+    const trimmed=apiKeyInput.trim();
+    if(!trimmed){setError('請輸入您的 Gemini API Key，或按「清除金鑰」切回展示模式。');return;}
+    setStoredApiKey(trimmed);setHasByokKey(true);setBusy(true);setError('');
+    try{
+      const nextConfig=await api<AIConfig>('/api/ai/config');setConfig(nextConfig);
+      const result=await api<{models:AIModel[]}>('/api/ai/models','POST',{});setModels(result.models);
+      if(nextConfig.defaultModel&&result.models.some(m=>m.id===nextConfig.defaultModel))setModel(nextConfig.defaultModel);
+      else if(result.models.length)setModel(result.models[0].id);
+    }catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  }
+  async function resetToMockMode(){
+    clearStoredApiKey();setApiKeyInput('');setHasByokKey(false);setError('');setBusy(true);
+    try{
+      const nextConfig=await api<AIConfig>('/api/ai/config');setConfig(nextConfig);
+      const result=await api<{models:AIModel[]}>('/api/ai/models','POST',{});setModels(result.models);
+      setModel(nextConfig.defaultModel??'');
+    }catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  }
   async function send(retry?:AIRequest,source?:Candidate,action?:'revise'|'regenerate'){
     if(sending.current||busy||active)return;sending.current=true;setBusy(true);setError('');
     try{
@@ -51,18 +72,27 @@ export function AIPanel({projectId,selection,currentRevision,bibleRevision,dirty
     finally{sending.current=false;if(alive.current)setBusy(false);}
   }
   async function cancel(){if(!active)return;setBusy(true);try{await api(`${base}/requests/${active}/cancel`,'POST',{});await history();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
-  return <div className="ai-panel"><div className="section-heading"><h2>AI 協作寫作</h2><button className="text-button" onClick={()=>setSetup(true)}>展示模式說明</button></div>
-    <p className="hint">{config?.mode==='mock'?'模擬測試模式：不連線、不計費，文字不是 Gemini 實際生成。':config?.configured?'已偵測到本機金鑰，請載入模型清單驗證。':'尚未設定本機 Gemini API Key。'}</p><button className="text-button" disabled={busy||!!active} onClick={()=>{setBusy(true);void api<AIConfig>('/api/ai/config').then(value=>{setConfig(value);setModels([]);setModel('');setError('');}).catch(e=>setError(e.message)).finally(()=>setBusy(false));}}>重新檢查設定</button>
+  return <div className="ai-panel"><div className="section-heading"><h2>AI 協作寫作</h2><button className="text-button" onClick={()=>setSetup(true)}>展示／自接說明</button></div>
+    <details className="byok-box" open={hasByokKey}>
+      <summary>{hasByokKey?'已連接您的 Gemini API Key（實際 AI 生成中）':'輸入您的 Gemini API Key（可選，實際體驗 AI 寫作）'}</summary>
+      <p className="hint">金鑰僅儲存在您的瀏覽器 localStorage，直接連線至 Google Gemini API，不會傳送給作者或任何第三方伺服器。</p>
+      <div className="byok-row">
+        <input type="password" aria-label="Gemini API Key" value={apiKeyInput} onChange={e=>setApiKeyInput(e.target.value)} placeholder="貼上您的 AIza... Gemini API Key" disabled={busy||!!active}/>
+        <button type="button" className="secondary" disabled={busy||!!active} onClick={()=>void applyByokKey()}>套用並載入模型</button>
+        {hasByokKey&&<button type="button" className="text-button" disabled={busy||!!active} onClick={()=>void resetToMockMode()}>清除金鑰（切回展示模式）</button>}
+      </div>
+    </details>
+    <p className="hint">{config?.mode==='mock'?'模擬展示模式：目前未填入 API Key，僅載入固定示範回應（不連線、不計費）。':config?.configured?'已啟用訪客自填金鑰（BYOK）：請選擇模型並輸入指令，將直接呼叫您的 Gemini API。':'尚未設定 Gemini API Key。'}</p><button className="text-button" disabled={busy||!!active} onClick={()=>{setBusy(true);void api<AIConfig>('/api/ai/config').then(value=>{setConfig(value);setModels([]);setModel('');setError('');}).catch(e=>setError(e.message)).finally(()=>setBusy(false));}}>重新檢查設定</button>
     {error&&<div className="alert error" role="alert">{error}</div>}
-    <div className="ai-model-row"><label className="field">示範回應<select aria-label="示範回應" value={model} onChange={e=>setModel(e.target.value)} disabled={busy||!!active}><option value="">請載入並選擇模型</option>{models.map(m=><option value={m.id} key={m.id}>{m.name} · {m.id}</option>)}</select></label><button className="secondary" disabled={busy||!!active||!config?.configured} onClick={()=>void loadModels()}>載入可用模型</button></div>
+    <div className="ai-model-row"><label className="field">{hasByokKey?'Gemini 模型':'示範回應'}<select aria-label={hasByokKey?'Gemini 模型':'示範回應'} value={model} onChange={e=>setModel(e.target.value)} disabled={busy||!!active}><option value="">請載入並選擇模型</option>{models.map(m=><option value={m.id} key={m.id}>{m.name} · {m.id}</option>)}</select></label><button className="secondary" disabled={busy||!!active||!config?.configured} onClick={()=>void loadModels()}>載入可用模型</button></div>
     <label className="field">操作<select aria-label="AI 操作" value={operation} onChange={e=>setOperation(e.target.value as Operation)}>{Object.entries(operationLabels).map(([id,label])=><option value={id} key={id}>{label}</option>)}</select></label>
     {operation==='continue'?<label className="field">插入位置<select aria-label="AI 插入位置" value={insertionMode} onChange={e=>setInsertionMode(e.target.value as ContinuationMode)}><option value="current">接續目前章節（游標所在章節的結尾）</option><option value="next">新增下一章（正文最後）</option><option value="position">指定位置（游標／選取段落之後）</option></select>{insertionMode==='next'&&<input aria-label="新章標題" maxLength={160} value={chapterTitle} onChange={e=>setChapterTitle(e.target.value)} placeholder="例如：第十二章 雨後"/>}<span className="hint">請先在右側定位目前章節或插入位置。新增章節時，候選只需正文，標題會在採納後建立。</span></label>:operation==='chapter'?<label className="field">替換哪一章<select aria-label="替換目標章節" value={chapterAt} onChange={e=>setChapterAt(e.target.value)}><option value="">請明確選擇要替換的章節</option>{targets.map(c=><option key={c.at} value={c.at}>{c.label}</option>)}</select><span className="hint">保留章標題，只替換本章正文；採納前會顯示原文與候選。{!targets.length&&'請先在正文建立 Markdown 章標題。'}</span></label>:!isDiscussion(operation)&&<p className="target-note">已選取 {selection.text.length} 字元。請在右側選取需修改段落；只會替換這個範圍。</p>}
     {operation==='continue'&&<p className="target-note">預定插入：{insertionDescription(manuscript,continuationTarget(manuscript,selection.to,insertionMode).from)}</p>}
     <details className="ai-parameters"><summary>生成參數</summary><p className="hint">輸出額度包含模型思考與正文，預設 8,192 Token。要求較長正文時可分段生成；Token 並不等於中文字數。</p><div className="form-row"><label className="field">Temperature<input aria-label="Temperature" type="number" min={0} max={2} step={0.1} value={temperature} onChange={e=>setTemperature(Number(e.target.value))}/></label><label className="field">輸出 Token 上限<input aria-label="輸出 Token 上限" type="number" min={128} max={8192} value={maxOutputTokens} onChange={e=>setMaxOutputTokens(Number(e.target.value))}/></label></div></details>
     <label className="field">作者指令<textarea aria-label="AI 作者指令" rows={5} maxLength={8000} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="說明人物行動、情節、對話、語氣或修改方向……"/></label>
-    <p className="hint">此展示不呼叫 AI、不傳送正文。任何指令都會取得同一段固定示範內容，用來體驗候選編輯與採納。</p>
+    <p className="hint">{hasByokKey?'已啟用訪客自填金鑰模式：生成將直接呼叫您的 Gemini API（依您的 Google 配額計費）。':'目前為展示模式（不呼叫 AI、不計費）；若想體驗真實生成，可在上方展開輸入自己的 Gemini API Key。'}</p>
     <div className="action-group"><button className="primary" disabled={busy||!!active||!model||!prompt.trim()} onClick={()=>void send()}>{config?.mode==='mock'?'生成模擬回應':isDiscussion(operation)?'送出討論（可能計費）':'生成候選（可能計費）'}</button>{active&&<button className="secondary" disabled={busy} onClick={()=>void cancel()}>取消生成</button>}<button className="text-button" disabled={busy} onClick={()=>void history().catch(e=>setError(e.message))}>重新載入紀錄</button></div>
-    <p className="hint">展示回應沒有 Token 用量或費用。正式創作版保留在作者本機，不包含於此網站。</p>
+    <p className="hint">{hasByokKey?'金鑰與作品皆僅保存於您自己的瀏覽器，不會經過作者伺服器。':'展示回應沒有 Token 用量或費用。正式創作版保留在作者本機，不包含於此網站。'}</p>
     <div className="ai-current" ref={resultArea}><h3>本次創作工作區</h3>
       {!current&&!active&&<p className="hint">輸入指令並生成，最新候選會顯示在這裡。採納成功後自動清空。</p>}
       {active&&active!==current&&requests.find(r=>r.id===active)&&<RequestCard request={requests.find(r=>r.id===active)!} editable={false} stale={false} busy={true} onRetry={()=>{}} onReject={async()=>{}} onAccept={async()=>{}}/>}
@@ -74,7 +104,7 @@ export function AIPanel({projectId,selection,currentRevision,bibleRevision,dirty
       {requests.length>=30&&more&&<button className="text-button" onClick={()=>{const oldest=requests.at(-1);if(!oldest)return;void api<{requests:AIRequest[]}>(`${base}/requests?before=${oldest.id}`).then(result=>{setRequests(prev=>[...prev,...result.requests.filter(r=>!prev.some(p=>p.id===r.id))]);if(result.requests.length<30)setMore(false);}).catch(e=>setError(e.message));}}>載入更早紀錄</button>}
       {requests.filter(r=>r.id!==current&&r.id!==active).map(request=><div key={request.id}><button className="secondary" disabled={busy||!!active} onClick={()=>selectCurrent(request.id)}>載入此筆至工作區</button><RequestCard request={request} onLocate={()=>locate(request)} editable={false} stale busy={busy||!!active} onRetry={(source,action)=>send(request,source,action)} onReject={async()=>{}} onAccept={async()=>{}}/></div>)}
     </details>
-    {setup&&<Modal title="展示模式說明" onClose={()=>setSetup(false)}><p>這是瀏覽器內運作的作品集展示版，沒有後端、金鑰或外部 AI 連接。選擇固定示範回應後，可試用候選編輯與採納；內容不會依指令真正生成。</p><button className="primary" onClick={()=>setSetup(false)}>知道了</button></Modal>}
+    {setup&&<Modal title="展示與自接 API（BYOK）說明" onClose={()=>setSetup(false)}><p>預設為瀏覽器內運作的模擬展示模式（無後端、不計費），可先用固定示範回應體驗候選編輯與採納。若您有自己的 Google Gemini API Key，也可在上方展開「輸入您的 Gemini API Key」，金鑰只會存在您的瀏覽器 localStorage 並直接連線至 Google 官方 API 實際生成。</p><button className="primary" onClick={()=>setSetup(false)}>知道了</button></Modal>}
   </div>;
 }
 function RequestCard({projectId,request,editable,stale,busy,location,onLocate,onRetry,onReject,onAccept}:{projectId?:string;request:AIRequest;editable:boolean;stale:boolean;busy:boolean;location?:string;onLocate?:()=>Promise<void>;onRetry:(source?:Candidate,action?:'revise'|'regenerate')=>void|Promise<void>;onReject:(candidateId:string)=>Promise<void>;onAccept:(candidateId:string,text:string,candidateRevision:number)=>Promise<void>}){
