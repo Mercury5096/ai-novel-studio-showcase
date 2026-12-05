@@ -1,4 +1,3 @@
-import {DriveExport} from './DriveExport.tsx';
 import {api} from './api.ts';
 import {PlatformFields} from './PlatformFields.tsx';
 import {platformMarkdown,profileErrors} from '../server/platform-export.ts';
@@ -56,8 +55,7 @@ export function ExportDialog({projectId,manuscriptRevision,title,markdown,conten
       <details className="export-comparison"><summary>核對整理前後原文</summary><div className="export-comparison-columns"><label>整理前<textarea aria-label="整理前正文" readOnly value={content}/></label><label>匯出結果<textarea aria-label="整理後正文" readOnly value={body}/></label></div></details>
     </>}
     {mode==='moyu'&&validation.length>0&&<div className="context-warning" role="status"><strong>平台匯出尚需補齊：</strong><ul>{validation.map((v,i)=><li key={i}>{v}</li>)}</ul></div>}
-    {mode==='moyu'&&<DriveExport relationship={saved?.profile.relationship??''} ageRating={saved?.profile.age_rating??''} title={saved?.profile.title??title} storyId={saved?.profile.story_id??''} projectId={projectId} manuscriptRevision={manuscriptRevision} profileRevision={saved?.revision??0} valid={validation.length===0} format={format} options={options} busy={busy} setBusy={setBusy} persistProfile={persistProfile}/>}
-    <p className="hint">展示版只提供檔案下載，不連接或發布至任何雲端資料夾。</p>
+    <p className="hint">公開展示版僅提供本地 Markdown 下載；如需 Google Drive 雲端同步，請至 GitHub 下載本工具自行架設。</p>
     {error&&<div className="alert error" role="alert">{error}</div>}{message&&<div className="alert success" role="status">{message}</div>}
     <details><summary>{mode==='studio'?'查看完整 Markdown 與 Frontmatter':'查看完整輸出 Markdown'}</summary><pre className="raw-preview">{output}</pre></details><div className="import-body"><MarkdownPreview text={body}/></div>
     {!picker&&<p className="hint">此瀏覽器不支援指定儲存位置。可使用一般下載，或在支援檔案選擇器的 Edge／Chrome 開啟工作室。</p>}
